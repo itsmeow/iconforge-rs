@@ -28,8 +28,8 @@ else
         fi
     fi
 
-    if [[ "$IS_WINDOWS" -eq 1 && -x "${SYSTEMROOT:-}/System32/tar.exe" ]]; then
-        "$SYSTEMROOT/System32/tar.exe" -xf byond.zip
+    if [[ "$IS_WINDOWS" -eq 1 ]]; then
+        7z x byond.zip
     else
         unzip byond.zip
     fi
