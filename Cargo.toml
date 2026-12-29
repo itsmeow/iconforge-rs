@@ -7,7 +7,7 @@ repository = "https://github.com/itsmeow/iconforge-rs"
 license = "MIT"
 readme = "README.md"
 description = "Offloaded icon generation functions for BYOND and SS13"
-rust-version = "1.87"
+rust-version = "1.93.1"
 keywords = ["dmi", "images", "sprites", "icons", "byond"]
 categories = ["multimedia::images", "game-development"]
 build = "build.rs"
@@ -40,7 +40,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 once_cell = { version = "1.21" }
-dashmap = { version = "6.1", features = ["rayon", "serde"] }
+dashmap = { version = "6.2", features = ["rayon", "serde"] }
 rayon = { version = "1.10" }
 dmi = { version = "0.5.0" }
 tracy_full = { version = "1.12.0" }
