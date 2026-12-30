@@ -22,7 +22,6 @@ use std::{
 	path::PathBuf,
 	sync::{Arc, Mutex, RwLock},
 };
-use tracy_full::zone;
 use twox_hash::XxHash64;
 
 type SpriteJsonMap =
@@ -141,8 +140,6 @@ pub fn spritesheet_from_universal_icons_str(
 	sprites: &str,
 	flatten: &str,
 ) -> SpritesheetResult {
-	zone!("generate_headless_str");
-
 	if file_path.is_empty() {
 		return spritesheet_result_error(
 			file_path,
@@ -246,10 +243,8 @@ pub fn spritesheet_from_universal_icons_str(
 		} => {
 			icon_width = width;
 			icon_height = height;
-			zone!("headless_write_dmi");
 			{
 				{
-					zone!("headless_save_dmi");
 					if let Err(err) = icon.save(&mut output_file) {
 						return spritesheet_result_error(
 							file_path,
@@ -270,7 +265,6 @@ pub fn spritesheet_from_universal_icons_str(
 		} => {
 			icon_width = width;
 			icon_height = height;
-			zone!("write_headless_png");
 			if let Err(err) = image.save(path) {
 				return spritesheet_result_error(
 					file_path,
@@ -310,8 +304,6 @@ pub fn spritesheet_from_universal_icons(
 	icon_states: IndexMap<String, UniversalIcon>,
 	mode: SpritesheetGenerationMode,
 ) -> Result<SpritesheetImage, String> {
-	zone!("generate_headless");
-
 	// PNGs cannot be non-flat
 	let flatten: bool = match mode {
 		SpritesheetGenerationMode::Dmi { flatten } => flatten,
@@ -323,8 +315,6 @@ pub fn spritesheet_from_universal_icons(
 	// This is much faster than doing it as we go (tested!), because sometimes
 	// multiple parallel iterators need the DMI.
 	icon_states.par_iter().for_each(|(_, icon)| {
-		zone!("headless_preload_dmis");
-
 		icon.get_nested_icons(true)
 			.into_par_iter()
 			.for_each(|icon| {
@@ -336,7 +326,6 @@ pub fn spritesheet_from_universal_icons(
 
 	let expected_size: (u32, u32);
 	{
-		zone!("headless_get_size");
 		expected_size = match icon_states.first() {
 			Some((sprite_name, icon)) => {
 				match icon.get_image_data(sprite_name, true, false, flatten) {
@@ -391,86 +380,78 @@ pub fn spritesheet_from_universal_icons(
 		&UniversalIcon,
 		Arc<RenderedUniversalIcon>,
 		Option<IconState>,
-	)>;
-	{
-		zone!("headless_generate_all_states");
-		sprites_data = icon_states
-			.par_iter()
-			.filter_map(|(sprite_name, icon)| {
-				zone!("headless_generate_state");
-				let image_data = match icon.get_image_data(sprite_name, true, false, flatten) {
-					Ok((image_data, cached)) => {
-						let mut image_data = image_data;
-						if !cached {
-							zone!("headless_apply_transforms");
-							image_data =
-								match apply_all_transforms(image_data, &icon.transform, flatten) {
-									Ok(data) => data,
-									Err(err) => {
-										error.lock().unwrap().push(format!(
-											"state {sprite_name} had errors during \
-											 transformation, skipping this state: {err}"
-										));
-										return None;
-									}
-								};
-							cache_transformed_images(icon, image_data.clone(), flatten);
-						}
-						let first_image_size = match image_data.images.first() {
-							Some(image) => image.dimensions(),
-							None => {
-								error.lock().unwrap().push(format!(
-									"state {sprite_name} has no images, skipping this state!"
-								));
-								return None;
-							}
-						};
-						if first_image_size != expected_size {
-							error.lock().unwrap().push(format!(
-								"state {sprite_name} does not match expected size of {}x{} (got \
-								 {}x{}), skipping this state",
-								expected_size.0,
-								expected_size.1,
-								first_image_size.0,
-								first_image_size.1
-							));
-							return None;
-						}
-						if flatten && image_data.images.len() > 1 {
-							error.lock().unwrap().push(format!(
-								"More than one image (non-flattened) state {sprite_name} in \
-								 headless spritesheet, skipping this state! This shouldn't \
-								 happen. Please report this bug to IconForge."
-							));
-							return None;
-						}
-						image_data
+	)> = icon_states
+		.par_iter()
+		.filter_map(|(sprite_name, icon)| {
+			let image_data = match icon.get_image_data(sprite_name, true, false, flatten) {
+				Ok((image_data, cached)) => {
+					let mut image_data = image_data;
+					if !cached {
+						image_data =
+							match apply_all_transforms(image_data, &icon.transform, flatten) {
+								Ok(data) => data,
+								Err(err) => {
+									error.lock().unwrap().push(format!(
+										"state {sprite_name} had errors during transformation, \
+										 skipping this state: {err}"
+									));
+									return None;
+								}
+							};
+						cache_transformed_images(icon, image_data.clone(), flatten);
 					}
-					Err(err) => {
+					let first_image_size = match image_data.images.first() {
+						Some(image) => image.dimensions(),
+						None => {
+							error.lock().unwrap().push(format!(
+								"state {sprite_name} has no images, skipping this state!"
+							));
+							return None;
+						}
+					};
+					if first_image_size != expected_size {
 						error.lock().unwrap().push(format!(
-							"state {sprite_name} had errors during parsing, skipping this state: \
-							 {err}"
+							"state {sprite_name} does not match expected size of {}x{} (got \
+							 {}x{}), skipping this state",
+							expected_size.0,
+							expected_size.1,
+							first_image_size.0,
+							first_image_size.1
 						));
 						return None;
 					}
-				};
+					if flatten && image_data.images.len() > 1 {
+						error.lock().unwrap().push(format!(
+							"More than one image (non-flattened) state {sprite_name} in headless \
+							 spritesheet, skipping this state! This shouldn't happen. Please \
+							 report this bug to IconForge."
+						));
+						return None;
+					}
+					image_data
+				}
+				Err(err) => {
+					error.lock().unwrap().push(format!(
+						"state {sprite_name} had errors during parsing, skipping this state: {err}"
+					));
+					return None;
+				}
+			};
 
-				Some((
-					sprite_name.to_owned(),
-					icon,
-					image_data.clone(),
-					if matches!(mode, SpritesheetGenerationMode::Dmi { flatten: _ }) {
-						Some(image_data.to_iconstate(sprite_name))
-					} else {
-						None
-					},
-				))
-			})
-			.collect()
-	};
+			Some((
+				sprite_name.to_owned(),
+				icon,
+				image_data.clone(),
+				if matches!(mode, SpritesheetGenerationMode::Dmi { flatten: _ }) {
+					Some(image_data.to_iconstate(sprite_name))
+				} else {
+					None
+				},
+			))
+		})
+		.collect();
 
 	{
-		zone!("headless_sort_sprites");
 		sprites_data.sort_unstable_by_key(|(sprite_name, _, _, _)| {
 			icon_states.get_index_of(sprite_name).unwrap_or(1000)
 		});
@@ -494,7 +475,6 @@ pub fn spritesheet_from_universal_icons(
 			let mut final_image: image::ImageBuffer<image::Rgba<u8>, Vec<u8>> =
 				RgbaImage::new(expected_size.0 * sprites_data.len() as u32, expected_size.1);
 			for (idx, (_, _, image_data, _)) in sprites_data.into_iter().enumerate() {
-				zone!("headless_join_sprite_png");
 				let image: &RgbaImage = image_data.images.first().unwrap();
 				let base_x: u32 = expected_size.0 * idx as u32;
 				for x in 0..image.width() {
@@ -550,14 +530,13 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 
 	let sprites_hash;
 	{
-		zone!("compute_sprites_hash");
 		sprites_hash = fixed_twox_string(sprites);
 	}
 	let cached = SPRITES_TO_JSON.lock().unwrap().get(&sprites_hash).cloned();
 	let sprites_map = match cached {
 		Some(sprites) => sprites.as_ref().clone(),
 		None => {
-			zone!("from_json_sprites"); // byondapi, save us
+			// byondapi, save us
 			serde_json::from_str::<IndexMap<String, UniversalIcon>>(sprites)?
 		}
 	};
@@ -583,7 +562,6 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 	let error = Arc::new(Mutex::new(Vec::<String>::new()));
 
 	{
-		zone!("precreate_dirs");
 		let mut parent_dirs =
 			std::collections::HashSet::<std::path::PathBuf>::with_capacity(result.images.len());
 
@@ -605,7 +583,6 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 	}
 
 	result.images.par_iter().for_each(|(size_id, image)| {
-		zone!("write_spritesheet");
 		let file_path = base_path.join(format!(
 			"{}_{}.{}",
 			spritesheet_name,
@@ -619,26 +596,20 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 				width: _,
 				height: _,
 			} => {
-				zone!("write_spritesheet_dmi");
+				let mut output_file = match File::create(&file_path) {
+					Ok(f) => f,
+					Err(err) => {
+						error.lock().unwrap().push(format!(
+							"Failed to create DMI file '{}': {}",
+							file_path.display(),
+							err
+						));
+						return;
+					}
+				};
 				{
-					zone!("create_file");
-					let mut output_file = match File::create(&file_path) {
-						Ok(f) => f,
-						Err(err) => {
-							error.lock().unwrap().push(format!(
-								"Failed to create DMI file '{}': {}",
-								file_path.display(),
-								err
-							));
-							return;
-						}
-					};
-					{
-						zone!("save_dmi");
-
-						if let Err(err) = icon.save(&mut output_file) {
-							error.lock().unwrap().push(err.to_string());
-						}
+					if let Err(err) = icon.save(&mut output_file) {
+						error.lock().unwrap().push(err.to_string());
 					}
 				}
 			}
@@ -647,7 +618,6 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 				width: _,
 				height: _,
 			} => {
-				zone!("write_spritesheet_png");
 				if let Err(err) = image.save(&file_path) {
 					error.lock().unwrap().push(format!(
 						"Failed to save PNG file '{}': {}",
@@ -697,8 +667,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 	generate_cache_icons_hash: bool,
 	generate_cache_sprites_hash: bool,
 ) -> std::result::Result<MultisizeSpritesheet, Error> {
-	zone!("generate_spritesheet");
-
 	let flatten: bool = match mode {
 		SpritesheetGenerationMode::Dmi { flatten } => flatten,
 		SpritesheetGenerationMode::Png => true,
@@ -727,8 +695,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 	// This is much faster than doing it as we go (tested!), because sometimes
 	// multiple parallel iterators need the DMI.
 	sprites.par_iter().for_each(|(sprite_name, icon)| {
-		zone!("sprite_to_icons");
-
 		icon.get_nested_icons(true)
 			.into_par_iter()
 			.for_each(|icon| match image_cache::filepath_to_dmi(&icon.icon_file) {
@@ -737,10 +703,8 @@ pub fn spritesheet_multisize_from_universal_icons(
 						&& generate_cache_icons_hash
 						&& !dmi_hashes.contains_key(&icon.icon_file)
 					{
-						zone!("hash_dmi");
 						match fixed_twox_file(&icon.icon_file) {
 							Ok(hash) => {
-								zone!("insert_dmi_hash");
 								dmi_hashes.insert(icon.icon_file.clone(), hash);
 							}
 							Err(err) => {
@@ -753,7 +717,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 			});
 
 		{
-			zone!("map_to_base");
 			let base = icon.to_base();
 			tree_bases
 				.lock()
@@ -775,7 +738,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 		};
 
 		tree_vec.par_iter().for_each(|icons| {
-			zone!("transform_trees");
 			let first_icon = match icons.first() {
 				Some((_, icon)) => icon,
 				None => {
@@ -797,7 +759,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 			let mut no_transforms = Option::<&UniversalIcon>::None;
 			let unique_icons = DashSet::<&UniversalIcon>::with_capacity(icons.len());
 			{
-				zone!("map_unique");
 				icons.iter().for_each(|(_, icon)| {
 					// This will ensure we only map unique transform sets. This also means each
 					// UniversalIcon is guaranteed a unique icon_hash Since all icons share the
@@ -815,7 +776,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 				image_cache::cache_transformed_images(entry, base_icon_data.clone(), flatten);
 			}
 			{
-				zone!("transform_all_leaves");
 				if let Err(err) = transform_leaves(
 					&unique_icons.into_iter().collect(),
 					base_icon_data.clone(),
@@ -831,7 +791,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 	// Pick the specific icon states out of the DMI, also generating their
 	// transforms, build the spritesheet metadata.
 	sprites.par_iter().for_each(|sprite_entry| {
-		zone!("map_sprite");
 		let (sprite_name, icon) = sprite_entry;
 
 		// get RgbaImage, it should already be transformed, so it must be cached.
@@ -855,12 +814,10 @@ pub fn spritesheet_multisize_from_universal_icons(
 		};
 
 		if generate_game_meta {
-			zone!("create_game_metadata");
 			// Generate the metadata used by the game
 			let size_id = format!("{}x{}", first.width(), first.height());
 			let icon_position;
 			{
-				zone!("insert_into_size_map");
 				// This scope releases the lock on size_to_icon_objects
 				let mut size_map = size_to_icon_objects.lock().unwrap();
 				let vec = (*size_map).entry(size_id.to_owned()).or_default();
@@ -869,7 +826,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 			}
 
 			{
-				zone!("insert_into_sprite_objects");
 				sprites_objects.insert(
 					sprite_name.to_owned(),
 					SpritesheetEntry {
@@ -891,7 +847,6 @@ pub fn spritesheet_multisize_from_universal_icons(
 		.par_iter()
 		.map(|(size_id, sprite_entries)| {
 			let process = || -> Result<(String, SpritesheetImage), String> {
-				zone!("join_sprites");
 				let (w_str, h_str) = size_id
 					.split_once('x')
 					.ok_or_else(|| format!("Invalid size format: {}", size_id))?;
@@ -992,10 +947,8 @@ fn create_png_image(
 	base_height: u32,
 	sprite_entries: &Vec<(&String, &UniversalIcon)>,
 ) -> Result<RgbaImage, String> {
-	zone!("create_png_image");
 	let mut final_image = RgbaImage::new(base_width * sprite_entries.len() as u32, base_height);
 	for (idx, sprite_entry) in sprite_entries.iter().enumerate() {
-		zone!("join_sprite_png");
 		let (sprite_name, icon) = *sprite_entry;
 		let image_data = match icon.get_image_data(sprite_name, true, true, true) {
 			Ok((image, _)) => image,
@@ -1025,13 +978,11 @@ fn create_dmi_output_states(
 	sprites_map: &IndexMap<String, UniversalIcon>,
 	flatten: bool,
 ) -> Result<Arc<Mutex<Vec<IconState>>>, String> {
-	zone!("create_dmi_output_states");
 	let output_states = Arc::new(Mutex::new(Vec::<IconState>::with_capacity(
 		sprite_entries.len(),
 	)));
 	let errors = Mutex::new(Vec::<String>::new());
 	sprite_entries.par_iter().for_each(|sprite_entry| {
-		zone!("create_output_state_dmi");
 		let (sprite_name, icon) = *sprite_entry;
 		let image_data = match icon.get_image_data(sprite_name, true, true, flatten) {
 			Ok((image, _)) => image,
@@ -1070,7 +1021,6 @@ fn transform_leaves(
 	depth: u8,
 	flatten: bool,
 ) -> Result<(), String> {
-	zone!("transform_leaf");
 	if depth > 128 {
 		return Err(String::from(
 			"Transform depth exceeded 128. https://www.youtube.com/watch?v=CUjrySBwi5Q",
@@ -1080,9 +1030,7 @@ fn transform_leaves(
 	let errors = Mutex::new(Vec::<String>::new());
 
 	{
-		zone!("get_next_transforms");
 		icons.par_iter().for_each(|icon| {
-			zone!("collect_icon_transforms");
 			if let Some(transform) = icon.transform.get(depth as usize) {
 				next_transforms
 					.entry(transform.clone())
@@ -1093,7 +1041,6 @@ fn transform_leaves(
 	}
 
 	{
-		zone!("do_next_transforms");
 		next_transforms
 			.into_par_iter()
 			.for_each(|(transform, associated_icons)| {
@@ -1104,7 +1051,6 @@ fn transform_leaves(
 						return;
 					}
 				};
-				zone!("filter_associated_icons");
 				let (finished, remaining): (Vec<_>, Vec<_>) =
 					associated_icons.into_iter().partition(|icon| {
 						icon.transform.len() as u8 == depth + 1
@@ -1149,7 +1095,6 @@ pub fn cache_valid(
 	dmi_hashes_in: &str,
 	sprites_in: &str,
 ) -> Result<String, Error> {
-	zone!("cache_valid");
 	let sprites_hash = fixed_twox_string(sprites_in);
 	if sprites_hash != input_hash {
 		return Ok(serde_json::to_string::<CacheResult>(&CacheResult {
@@ -1159,7 +1104,6 @@ pub fn cache_valid(
 	}
 	let dmi_hashes: DashMap<String, String>;
 	{
-		zone!("from_json_hashes");
 		dmi_hashes = serde_json::from_str::<DashMap<String, String>>(dmi_hashes_in)?;
 	}
 	// Rayon may start another cache check on this worker while collecting DMIs.
@@ -1168,7 +1112,6 @@ pub fn cache_valid(
 		match cache.entry(sprites_hash) {
 			Entry::Occupied(entry) => Arc::clone(entry.get()),
 			Entry::Vacant(entry) => {
-				zone!("from_json_sprites");
 				Arc::clone(entry.insert(Arc::new(serde_json::from_str(sprites_in)?)))
 			}
 		}
@@ -1177,7 +1120,6 @@ pub fn cache_valid(
 	let dmis: HashSet<String>;
 
 	{
-		zone!("collect_dmis");
 		dmis = sprites
 			.par_iter()
 			.flat_map(|(_, icon)| {
@@ -1203,39 +1145,33 @@ pub fn cache_valid(
 
 	let fail_reason: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
 	{
-		zone!("check_dmis");
 		dmis.into_par_iter().for_each(|dmi_path| {
-			zone!("check_dmi");
 			if fail_reason.read().unwrap().is_some() {
 				return;
 			}
 			match dmi_hashes.get(&dmi_path) {
-				Some(hash) => {
-					zone!("hash_dmi");
-					match fixed_twox_file(&dmi_path) {
-						Ok(new_hash) => {
-							zone!("check_match");
-							if new_hash != *hash {
-								if fail_reason.read().unwrap().is_some() {
-									return;
-								}
-								*fail_reason.write().unwrap() = Some(format!(
-									"Input hash matched, but dmi_hash was invalid DMI: dmi_path \
-									 (stored hash: {}, new hash: {new_hash})",
-									hash.clone()
-								));
-							}
-						}
-						Err(err) => {
+				Some(hash) => match fixed_twox_file(&dmi_path) {
+					Ok(new_hash) => {
+						if new_hash != *hash {
 							if fail_reason.read().unwrap().is_some() {
 								return;
 							}
 							*fail_reason.write().unwrap() = Some(format!(
-								"ERROR: Error while hashing dmi_path '{dmi_path}': {err}"
+								"Input hash matched, but dmi_hash was invalid DMI: dmi_path \
+								 (stored hash: {}, new hash: {new_hash})",
+								hash.clone()
 							));
 						}
 					}
-				}
+					Err(err) => {
+						if fail_reason.read().unwrap().is_some() {
+							return;
+						}
+						*fail_reason.write().unwrap() = Some(format!(
+							"ERROR: Error while hashing dmi_path '{dmi_path}': {err}"
+						));
+					}
+				},
 				None => {
 					if fail_reason.read().unwrap().is_some() {
 						return;
