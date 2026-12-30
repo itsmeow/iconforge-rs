@@ -16,7 +16,6 @@ use std::{
 		atomic::{AtomicUsize, Ordering},
 	},
 };
-use tracy_full::zone;
 use twox_hash::XxHash64;
 
 pub static CACHE_ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -108,10 +107,8 @@ impl UniversalIcon {
 		must_be_cached: bool,
 		flatten: bool,
 	) -> Result<(Arc<RenderedUniversalIcon>, bool), String> {
-		zone!("universal_icon_to_image_data");
 		let _guard = CacheGuard::new();
 		if cached {
-			zone!("check_image_cache");
 			if let Some(entry) = if flatten {
 				ICON_STATES_FLAT.get(self)
 			} else {
@@ -129,7 +126,6 @@ impl UniversalIcon {
 		let dmi = filepath_to_dmi(&self.icon_file)?;
 		let mut matched_state: Option<&IconState> = None;
 		{
-			zone!("match_icon_state");
 			for icon_state in &dmi.states {
 				if icon_state.name == self.icon_state {
 					matched_state = Some(icon_state);
@@ -246,7 +242,6 @@ pub fn cache_transformed_images(
 	image_data: Arc<RenderedUniversalIcon>,
 	flatten: bool,
 ) {
-	zone!("cache_transformed_images");
 	let _guard = CacheGuard::new();
 	if flatten {
 		ICON_STATES_FLAT.insert(uni_icon.to_owned(), image_data.to_owned());
@@ -270,14 +265,11 @@ pub static ICON_ROOT: Lazy<PathBuf> = Lazy::new(|| std::env::current_dir().unwra
 
 /// Given a DMI filepath, returns a DMI Icon structure and caches it.
 pub fn filepath_to_dmi(icon_path: &str) -> Result<Arc<Icon>, String> {
-	zone!("filepath_to_dmi");
-
 	let full_path = ICON_ROOT.join(icon_path);
 
 	let cell = ICON_FILES.entry(icon_path.to_owned()).or_default();
 
 	cell.get_or_try_init(|| {
-		zone!("open_dmi_file");
 		let icon_file = File::open(&full_path).map(BufReader::new).map_err(|err| {
 			format!(
 				"Failed to open DMI '{}' (resolved to '{}') - {}",
@@ -287,7 +279,6 @@ pub fn filepath_to_dmi(icon_path: &str) -> Result<Arc<Icon>, String> {
 			)
 		})?;
 
-		zone!("parse_dmi");
 		Icon::load(icon_file)
 			.map(Arc::new)
 			.map_err(|err| format!("DMI '{icon_path}' failed to parse - {err}"))

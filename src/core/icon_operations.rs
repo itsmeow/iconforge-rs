@@ -11,10 +11,8 @@ use rayon::{
 	slice::ParallelSliceMut,
 };
 use std::sync::{Arc, Mutex};
-use tracy_full::zone;
 
 pub fn blend_color(image: &mut RgbaImage, color: [u8; 4], blend_mode: &blending::BlendMode) {
-	zone!("blend_color");
 	let image_buf: &mut [u8] = image.as_mut();
 	image_buf.par_chunks_exact_mut(4).for_each(|px| {
 		let blended = blend_mode.blend_u8(px, &color);
@@ -28,7 +26,6 @@ pub fn blend_icon(
 	blend_mode: &blending::BlendMode,
 	position: Option<(i32, i32)>,
 ) {
-	zone!("blend_icon");
 	let (x_byond_offset, y_byond_offset) = position.unwrap_or((1, 1));
 	let (x_offset, y_offset) = convert_byond_image_offset(x_byond_offset, y_byond_offset);
 
@@ -66,8 +63,6 @@ pub fn blend_icon(
 }
 
 pub fn crop(image: &mut RgbaImage, x1: i32, y1: i32, x2: i32, y2: i32) {
-	zone!("crop");
-
 	let i_width = image.width();
 	let i_height = image.height();
 
@@ -146,7 +141,6 @@ pub struct RgbOrRgbaHex {
 }
 
 pub fn hex_to_rgb_or_rgba(hex_in: &str) -> Result<RgbOrRgbaHex, Error> {
-	zone!("hex_to_rgb_or_rgba");
 	let mut hex = hex_in.to_owned();
 	if let Some(stripped) = hex_in.strip_prefix('#') {
 		hex = stripped.to_string();
@@ -161,7 +155,6 @@ pub fn hex_to_rgb_or_rgba(hex_in: &str) -> Result<RgbOrRgbaHex, Error> {
 }
 
 pub fn hex_to_rgba(hex_in: &String) -> Result<[u8; 4], Error> {
-	zone!("hex_to_rgba");
 	let mut color: [u8; 4] = [0, 0, 0, 0];
 	let mut hex = hex_in.clone();
 	if let Some(stripped) = hex_in.strip_prefix('#') {
@@ -195,7 +188,6 @@ pub fn hex_to_rgba(hex_in: &String) -> Result<[u8; 4], Error> {
 }
 
 pub fn scale(image: &mut RgbaImage, target_width: u32, target_height: u32) {
-	zone!("scale");
 	let original_width = image.width();
 	let original_height = image.height();
 	if target_width == original_width && target_height == original_height {
@@ -271,7 +263,6 @@ pub fn scale(image: &mut RgbaImage, target_width: u32, target_height: u32) {
 }
 
 pub fn flip(image: &mut RgbaImage, dir: Dirs) {
-	zone!("flip");
 	match dir {
 		Dirs::NORTHEAST | Dirs::SOUTHWEST => {
 			*image = imageops::rotate90(image);
@@ -292,7 +283,6 @@ pub fn flip(image: &mut RgbaImage, dir: Dirs) {
 }
 
 pub fn turn(image: &mut RgbaImage, angle: f32) {
-	zone!("turn");
 	// Optimized rotations
 	match angle {
 		-360.0 | 360.0 | 0.0 => {
@@ -346,7 +336,6 @@ pub fn turn(image: &mut RgbaImage, angle: f32) {
 }
 
 pub fn shift(image: &mut RgbaImage, dir: Dirs, offset: i32, wrap: bool) {
-	zone!("shift");
 	if offset == 0 {
 		return;
 	}
@@ -395,7 +384,6 @@ pub fn swap_color(
 	src_alpha: Option<u8>,
 	dst_color: [u8; 4],
 ) {
-	zone!("swap_color");
 	let image_buf: &mut [u8] = image.as_mut();
 	image_buf
 		.par_chunks_exact_mut(4)
@@ -413,8 +401,6 @@ pub fn swap_color(
 }
 
 pub fn draw_box(image: &mut RgbaImage, color: [u8; 4], x1: i32, y1: i32, x2: i32, y2: i32) {
-	zone!("draw_box");
-
 	let image_width = image.width();
 	let image_height = image.height();
 
@@ -444,8 +430,7 @@ pub fn map_colors(
     ar: Option<f32>, ag: Option<f32>, ab: Option<f32>, aa: Option<f32>,
     r0: Option<f32>, g0: Option<f32>, b0: Option<f32>, a0: Option<f32>,
 ) {
-    zone!("map_colors");
-    let ra = ra.unwrap_or(0.0);
+        let ra = ra.unwrap_or(0.0);
     let ga = ga.unwrap_or(0.0);
     let ba = ba.unwrap_or(0.0);
 
@@ -490,7 +475,6 @@ pub fn blend_images_other_universal(
 	blend_mode: &blending::BlendMode,
 	position: Option<(i32, i32)>,
 ) -> Result<RenderedUniversalIcon, Error> {
-	zone!("blend_images_other_universal");
 	let errors = Arc::new(Mutex::new(Vec::<String>::new()));
 	let expected_length_first = image_data.dirs as u32 * image_data.frames;
 	// Make sure our logic sound... First and last should correctly match these two
@@ -600,7 +584,6 @@ pub fn blend_images_other_universal(
 		images
 			.into_par_iter()
 			.map(|image| {
-				zone!("blend_image_other_simple");
 				let mut new_image = image.clone();
 				blend_icon(&mut new_image, &first_image, blend_mode, position);
 				new_image
@@ -610,7 +593,6 @@ pub fn blend_images_other_universal(
 		(images, images_other)
 			.into_par_iter()
 			.map(|(image, image2)| {
-				zone!("blend_image_other");
 				let mut new_image = image.clone();
 				blend_icon(&mut new_image, &image2, blend_mode, position);
 				new_image
@@ -641,7 +623,6 @@ pub fn blend_images_other(
 	first_matched_state: &mut Option<IconState>,
 	last_matched_state: &mut Option<IconState>,
 ) -> Result<Vec<RgbaImage>, Error> {
-	zone!("blend_images_other");
 	let base_icon_state = first_matched_state.as_mut().ok_or_else(|| {
 		Error::IconForge(
 			"No value in first_matched_state during blend_images_other. This should never happen, \
@@ -769,7 +750,6 @@ pub fn blend_images_other(
 		images
 			.into_par_iter()
 			.map(|image| {
-				zone!("blend_image_other_simple");
 				let mut new_image = image.clone();
 				blend_icon(&mut new_image, &first_image, blend_mode, None);
 				new_image
@@ -779,7 +759,6 @@ pub fn blend_images_other(
 		(images, images_other)
 			.into_par_iter()
 			.map(|(image, image2)| {
-				zone!("blend_image_other");
 				let mut new_image = image.clone();
 				blend_icon(&mut new_image, &image2, blend_mode, None);
 				new_image
@@ -801,7 +780,6 @@ impl Transform {
 		image_data: Arc<RenderedUniversalIcon>,
 		flatten: bool,
 	) -> Result<RenderedUniversalIcon, String> {
-		zone!("transform_apply");
 		let images: Vec<RgbaImage>;
 		let mut frames = image_data.frames;
 		let mut dirs = image_data.dirs;
@@ -820,7 +798,6 @@ impl Transform {
 				x,
 				y,
 			} => {
-				zone!("blend_icon");
 				let (mut other_image_data, cached) = icon.get_image_data(
 					&format!("Transform blend_icon {icon}"),
 					true,
