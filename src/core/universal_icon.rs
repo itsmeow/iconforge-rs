@@ -3,7 +3,6 @@ use image::RgbaImage;
 use ordered_float::OrderedFloat;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
-use tracy_full::zone;
 
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug, Hash)]
 pub struct UniversalIcon {
@@ -40,7 +39,6 @@ impl UniversalIcon {
 	/// Gives a list of nested icons within this [`UniversalIcon`]. Optionally
 	/// returns a reference to the self at the start of the list.
 	pub fn get_nested_icons(&self, include_self: bool) -> Vec<&UniversalIcon> {
-		zone!("get_nested_icons");
 		let mut icons: Vec<&UniversalIcon> = Vec::new();
 		if include_self {
 			icons.push(self);
