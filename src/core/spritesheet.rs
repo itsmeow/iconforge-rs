@@ -543,14 +543,8 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 		}
 	};
 
-	let result = spritesheet_multisize_from_universal_icons(
-		sprites_map,
-		mode,
-		true,
-		true,
-		hash_icons,
-		false,
-	)?;
+	let error = Arc::new(Mutex::new(Vec::new()));
+	let result = generate_multisize(sprites_map, mode, true, true, hash_icons, false, &error)?;
 
 	let game_meta = match result.game_meta {
 		Some(meta) => meta,
@@ -560,8 +554,6 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 			)));
 		}
 	};
-
-	let error = Arc::new(Mutex::new(Vec::<String>::new()));
 
 	{
 		let mut parent_dirs =
@@ -669,11 +661,36 @@ pub fn spritesheet_multisize_from_universal_icons(
 	generate_cache_icons_hash: bool,
 	generate_cache_sprites_hash: bool,
 ) -> std::result::Result<MultisizeSpritesheet, Error> {
+	let error = Mutex::new(Vec::new());
+	let result = generate_multisize(
+		sprites,
+		mode,
+		generate_game_meta,
+		generate_cache_meta,
+		generate_cache_icons_hash,
+		generate_cache_sprites_hash,
+		&error,
+	)?;
+	let errors = error.into_inner().unwrap();
+	if !errors.is_empty() {
+		return Err(Error::IconForge(errors.join("\n")));
+	}
+	Ok(result)
+}
+
+fn generate_multisize(
+	sprites: IndexMap<String, UniversalIcon>,
+	mode: SpritesheetGenerationMode,
+	generate_game_meta: bool,
+	generate_cache_meta: bool,
+	generate_cache_icons_hash: bool,
+	generate_cache_sprites_hash: bool,
+	error: &Mutex<Vec<String>>,
+) -> std::result::Result<MultisizeSpritesheet, Error> {
 	let flatten: bool = match mode {
 		SpritesheetGenerationMode::Dmi { flatten } => flatten,
 		SpritesheetGenerationMode::Png => true,
 	};
-	let error = Arc::new(Mutex::new(Vec::<String>::new()));
 	let dmi_hashes = DashMap::<String, String>::new();
 
 	let size_to_icon_objects = Arc::new(Mutex::new(HashMap::<
