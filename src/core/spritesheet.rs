@@ -317,6 +317,7 @@ pub fn spritesheet_from_universal_icons(
 	// Pre-load all the DMIs now.
 	// This is much faster than doing it as we go (tested!), because sometimes
 	// multiple parallel iterators need the DMI.
+	let _sheet = image_cache::CacheGuard::for_sheet();
 	icon_states.par_iter().for_each(|(_, icon)| {
 		icon.get_nested_icons(true)
 			.into_par_iter()
@@ -713,6 +714,7 @@ fn generate_multisize(
 	// Pre-load all the DMIs now.
 	// This is much faster than doing it as we go (tested!), because sometimes
 	// multiple parallel iterators need the DMI.
+	let _sheet = image_cache::CacheGuard::for_sheet();
 	sprites.par_iter().for_each(|(sprite_name, icon)| {
 		icon.get_nested_icons(true)
 			.into_par_iter()

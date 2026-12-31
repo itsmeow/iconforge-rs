@@ -12,7 +12,7 @@ use std::{
 	io::BufReader,
 	path::PathBuf,
 	sync::{
-		Arc,
+		Arc, Mutex,
 		atomic::{AtomicUsize, Ordering},
 	},
 };
@@ -20,9 +20,18 @@ use twox_hash::XxHash64;
 
 pub static CACHE_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
-struct CacheGuard;
+// Starting a sheet and checking for idle caches must be mutually exclusive.
+static CLEANUP: Mutex<()> = Mutex::new(());
+
+pub(super) struct CacheGuard;
 
 impl CacheGuard {
+	#[cfg(feature = "spritesheet")]
+	pub(super) fn for_sheet() -> Self {
+		let _lock = CLEANUP.lock().unwrap();
+		Self::new()
+	}
+
 	fn new() -> Self {
 		CACHE_ACTIVE.fetch_add(1, Ordering::SeqCst);
 		CacheGuard
@@ -54,10 +63,30 @@ pub fn image_cache_contains(icon: &UniversalIcon, flatten: bool) -> bool {
 	}
 }
 
-pub fn image_cache_clear() {
-	let _guard = CacheGuard::new();
+fn clear_if_idle(clear: impl FnOnce()) -> bool {
+	let _lock = CLEANUP.lock().unwrap();
+	if CACHE_ACTIVE.load(Ordering::SeqCst) != 0 {
+		return false;
+	}
+	clear();
+	true
+}
+
+fn clear_images() {
 	ICON_STATES.clear();
 	ICON_STATES_FLAT.clear();
+}
+
+/// Clear both caches unless a spritesheet is still using them.
+pub fn try_clear_caches() -> bool {
+	clear_if_idle(|| {
+		ICON_FILES.clear();
+		clear_images();
+	})
+}
+
+pub fn image_cache_clear() {
+	clear_if_idle(clear_images);
 }
 
 impl UniversalIcon {
@@ -229,8 +258,7 @@ static ICON_FILES: Lazy<IconMap> =
 	Lazy::new(|| DashMap::with_hasher(BuildHasherDefault::<XxHash64>::default()));
 
 pub fn icon_cache_clear() {
-	let _guard = CacheGuard::new();
-	ICON_FILES.clear();
+	clear_if_idle(|| ICON_FILES.clear());
 }
 
 pub static ICON_ROOT: Lazy<PathBuf> = Lazy::new(|| std::env::current_dir().unwrap());
@@ -256,4 +284,24 @@ pub fn filepath_to_dmi(icon_path: &str) -> Result<Arc<Icon>, String> {
 			.map_err(|err| format!("DMI '{icon_path}' failed to parse - {err}"))
 	})
 	.cloned()
+}
+
+#[cfg(all(test, feature = "spritesheet"))]
+#[test]
+fn cleanup_keeps_images_until_the_sheet_finishes() {
+	let icon: UniversalIcon = serde_json::from_str(
+		r#"{"icon_file":"tests/dm/rsc/iconforge_tests.dmi","icon_state":"dirs_1_frames_1","transform":[]}"#,
+	)
+	.unwrap();
+	let sprite = String::from("one");
+	{
+		let _sheet = CacheGuard::for_sheet();
+		let (image, _) = icon.get_image_data(&sprite, false, false, true).unwrap();
+		cache_transformed_images(&icon, image, true);
+		assert!(!try_clear_caches());
+		image_cache_clear();
+		icon.get_image_data(&sprite, true, true, true).unwrap();
+	}
+	assert!(try_clear_caches());
+	assert!(!image_cache_contains(&icon, true));
 }
