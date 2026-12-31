@@ -16,7 +16,7 @@ use once_cell::sync::Lazy;
 use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
 use std::{
-	collections::{HashMap, HashSet},
+	collections::{HashMap, HashSet, hash_map::Entry},
 	fs::File,
 	hash::{BuildHasherDefault, Hash, Hasher},
 	path::PathBuf,
@@ -24,14 +24,11 @@ use std::{
 };
 use twox_hash::XxHash64;
 
-type SpriteJsonMap = HashMap<String, IndexMap<String, UniversalIcon>, BuildHasherDefault<XxHash64>>;
+type SpriteJsonMap =
+	HashMap<String, Arc<IndexMap<String, UniversalIcon>>, BuildHasherDefault<XxHash64>>;
 /// This is used to save time decoding 'sprites' a second time between the cache
 /// step and the generate step.
-static SPRITES_TO_JSON: Lazy<Arc<Mutex<SpriteJsonMap>>> = Lazy::new(|| {
-	Arc::new(Mutex::new(HashMap::with_hasher(BuildHasherDefault::<
-		XxHash64,
-	>::default())))
-});
+static SPRITES_TO_JSON: Lazy<Mutex<SpriteJsonMap>> = Lazy::new(Mutex::default);
 
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug, Hash)]
 pub struct SpritesheetResult {
@@ -536,8 +533,9 @@ pub fn spritesheet_multisize_from_universal_icons_str(
 	{
 		sprites_hash = fixed_twox_string(sprites);
 	}
-	let sprites_map = match SPRITES_TO_JSON.lock().unwrap().get(&sprites_hash) {
-		Some(sprites) => sprites.clone(),
+	let cached = SPRITES_TO_JSON.lock().unwrap().get(&sprites_hash).cloned();
+	let sprites_map = match cached {
+		Some(sprites) => sprites.as_ref().clone(),
 		None => {
 			// byondapi, save us
 			serde_json::from_str::<IndexMap<String, UniversalIcon>>(sprites)?
@@ -1127,20 +1125,14 @@ pub fn cache_valid(
 	{
 		dmi_hashes = serde_json::from_str::<DashMap<String, String>>(dmi_hashes_in)?;
 	}
-	let mut sprites_json: std::sync::MutexGuard<
-		'_,
-		HashMap<String, IndexMap<String, UniversalIcon>, BuildHasherDefault<XxHash64>>,
-	> = SPRITES_TO_JSON.lock().unwrap();
-	let sprites = match sprites_json.get(&sprites_hash) {
-		Some(sprites) => sprites,
-		None => {
-			{
-				sprites_json.insert(
-					sprites_hash.clone(),
-					serde_json::from_str::<IndexMap<String, UniversalIcon>>(sprites_in)?,
-				);
+	// Rayon may start another cache check on this worker while collecting DMIs.
+	let sprites = {
+		let mut cache = SPRITES_TO_JSON.lock().unwrap();
+		match cache.entry(sprites_hash) {
+			Entry::Occupied(entry) => Arc::clone(entry.get()),
+			Entry::Vacant(entry) => {
+				Arc::clone(entry.insert(Arc::new(serde_json::from_str(sprites_in)?)))
 			}
-			sprites_json.get(&sprites_hash).unwrap()
 		}
 	};
 
@@ -1157,8 +1149,6 @@ pub fn cache_valid(
 			})
 			.collect();
 	}
-
-	drop(sprites_json);
 
 	if dmis.len() > dmi_hashes.len() {
 		return Ok(serde_json::to_string::<CacheResult>(&CacheResult {
@@ -1222,4 +1212,34 @@ pub fn cache_valid(
 		result: String::from("1"),
 		fail_reason: String::default(),
 	})?)
+}
+
+#[test]
+fn concurrent_cache_checks_finish_in_the_same_rayon_pool() {
+	use std::{sync::mpsc, time::Duration};
+
+	let pool = rayon::ThreadPoolBuilder::new()
+		.num_threads(4)
+		.build()
+		.unwrap();
+	let path = "tests/dm/rsc/iconforge_tests.dmi";
+	let sprites: Vec<_> = (0..2000)
+		.map(|i| format!(r#""{i}":{{"icon_file":"{path}","icon_state":"","transform":[]}}"#))
+		.collect();
+	let sprites = Arc::new(format!("{{{}}}", sprites.join(",")));
+	let hash = fixed_twox_string(sprites.as_str());
+	let hashes = serde_json::json!({path: fixed_twox_file(path).unwrap()}).to_string();
+	let (tx, rx) = mpsc::channel();
+	for _ in 0..16 {
+		let sprites = sprites.clone();
+		let (hash, hashes, tx) = (hash.clone(), hashes.clone(), tx.clone());
+		pool.spawn(move || {
+			let _ = tx.send(cache_valid(&hash, &hashes, &sprites));
+		});
+	}
+	for _ in 0..16 {
+		let json = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+		let result: serde_json::Value = serde_json::from_str(&json).unwrap();
+		assert_eq!(result["result"], "1", "{json}");
+	}
 }
