@@ -34,7 +34,27 @@ jobs:
         run: cargo fmt -- --check
 
       - name: Build (Debug) (all features)
-        run: cargo build --target i686-pc-windows-msvc --locked --all-features
+        id: build
+        shell: pwsh
+        run: |
+          cargo build --target i686-pc-windows-msvc --locked --all-features 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $line = Select-String -Path build.log -Pattern 'Writing iconforge\.dm to:\s*(.+)$' | Select-Object -Last 1
+          if ($line) {
+            $fullPath = $line.Matches[0].Groups[1].Value.Trim()
+            $repoRoot = (Resolve-Path .).Path.TrimEnd('\')
+            $relPath = $fullPath.StartsWith("$repoRoot\") ? $fullPath.Substring($repoRoot.Length + 1) : $fullPath
+          } else {
+            $relPath = Get-ChildItem -Path "target\i686-pc-windows-msvc\debug\build\iconforge-*\out\iconforge.dm" |
+              Sort-Object LastWriteTime -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+            $repoRoot = (Resolve-Path .).Path.TrimEnd('\')
+            $relPath = $relPath.Substring($repoRoot.Length + 1)
+          }
+
+          Write-Host "Resolved artifact path: $relPath"
+          "dm_path=$relPath" >> $env:GITHUB_OUTPUT
 
       - name: Run tests (all features)
         run: cargo test --target i686-pc-windows-msvc --locked --all-features
@@ -48,7 +68,7 @@ jobs:
           path: |
             target/i686-pc-windows-msvc/release/iconforge.dll
             target/i686-pc-windows-msvc/release/iconforge.pdb
-            target/i686-pc-windows-msvc/release/iconforge.dm
+            ${{ steps.build.outputs.dm_path }}
 
   build-windows-x64:
     runs-on: windows-latest
@@ -82,7 +102,7 @@ jobs:
           path: |
             target/x86_64-pc-windows-msvc/release/iconforge64.dll
             target/x86_64-pc-windows-msvc/release/iconforge64.pdb
-            target/x86_64-pc-windows-msvc/release/iconforge.exe
+            target/x86_64-pc-windows-msvc/release/iconforge_cli.exe
             target/x86_64-pc-windows-msvc/release/iconforge.dm
 
   build-linux:
@@ -167,5 +187,5 @@ jobs:
           name: Linux Build x64
           path: |
             target/x86_64-unknown-linux-gnu/release/libiconforge64.so
-            target/x86_64-unknown-linux-gnu/release/iconforge
+            target/x86_64-unknown-linux-gnu/release/iconforge_cli
             target/x86_64-unknown-linux-gnu/release/iconforge.dm

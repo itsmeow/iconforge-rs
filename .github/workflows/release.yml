@@ -62,7 +62,7 @@ jobs:
             ./artifacts/windows-x64/iconforge64.dll
             ./artifacts/windows-x64/iconforge64.pdb
             ./artifacts/linux/libiconforge.so
-            ./artifacts/linux-x64/libiconforge_64.so
+            ./artifacts/linux-x64/libiconforge64.so
             ./artifacts/windows/iconforge.dm
             ./artifacts/windows-x64/iconforge_cli.exe
             ./artifacts/linux-x64/iconforge_cli
